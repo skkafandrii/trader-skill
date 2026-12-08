@@ -72,6 +72,130 @@ if page == "Overview":
     st.write("1. Research → 2. Analyse → 3. Set budget → 4. Check risk")
     st.write("5. Prepare hypothetical ticket → 6. Review and record")
 
+elif page == "Budget":
+    st.subheader("Position sizing calculator")
+    st.write(
+        "Estimate one hypothetical position from your account size, risk limit, "
+        "entry price and stop-loss distance. This is a calculator only; it does "
+        "not fetch live prices or place orders."
+    )
+
+    with st.form("budget_position_form"):
+        ticker = st.text_input("Ticker", value="AAPL").strip().upper()
+        account = st.number_input(
+            "Total paper-trading account ($)",
+            min_value=0.01, value=100.00, step=10.00, format="%.2f"
+        )
+        risk_pct = st.number_input(
+            "Maximum account risk per trade (%)",
+            min_value=0.01, max_value=100.00,
+            value=1.00, step=0.10, format="%.2f"
+        )
+        entry = st.number_input(
+            "Hypothetical entry price ($)",
+            min_value=0.01, value=349.46, step=0.01, format="%.2f"
+        )
+        stop_pct = st.number_input(
+            "Stop-loss distance below entry (%)",
+            min_value=0.01, max_value=99.00,
+            value=5.00, step=0.10, format="%.2f"
+        )
+        fractional = st.checkbox("Allow fractional shares", value=True)
+        calculate = st.form_submit_button("Calculate position size")
+
+    if calculate:
+        risk_budget = account * risk_pct / 100.0
+        stop_price = entry * (1.0 - stop_pct / 100.0)
+        risk_per_share = entry - stop_price
+
+        if not ticker:
+            st.error("Enter a ticker symbol.")
+        elif risk_budget <= 0 or risk_per_share <= 0:
+            st.error("Check the account, risk percentage and stop-loss distance.")
+        else:
+            shares_from_risk = risk_budget / risk_per_share
+            shares_from_cash = account / entry
+            raw_shares = min(shares_from_risk, shares_from_cash)
+
+            if fractional:
+                shares = int(raw_shares * 1_000_000) / 1_000_000
+            else:
+                shares = int(raw_shares)
+
+            position_value = shares * entry
+            planned_loss = shares * risk_per_share
+            cash_remaining = account - position_value
+            risk_used_pct = planned_loss / account * 100.0
+
+            st.divider()
+            st.subheader(f"Calculated paper position: {ticker}")
+            c1, c2 = st.columns(2)
+            c1.metric("Maximum dollar risk", "$" + f"{risk_budget:,.2f}")
+            c2.metric("Estimated position value", "$" + f"{position_value:,.2f}")
+
+            c3, c4 = st.columns(2)
+            c3.metric("Estimated shares", f"{shares:,.6f}" if fractional else f"{shares:,}")
+            c4.metric("Hypothetical stop price", "$" + f"{stop_price:,.2f}")
+
+            c5, c6 = st.columns(2)
+            c5.metric("Planned loss at stop", "$" + f"{planned_loss:,.2f}")
+            c6.metric("Cash remaining", "$" + f"{cash_remaining:,.2f}")
+
+            if shares_from_cash < shares_from_risk:
+                st.info(
+                    "Available cash limits the position before the full risk budget "
+                    "is used. The calculated position stays within the account value."
+                )
+            elif not fractional and shares == 0:
+                st.warning(
+                    "The risk-based size is less than one whole share. With fractional "
+                    "shares disabled, this calculator returns zero shares."
+                )
+            else:
+                st.success(
+                    f"Estimated account risk used: {risk_used_pct:.3f}% "
+                    "($" + f"{planned_loss:,.2f}" + ")."
+                )
+
+            st.markdown("**Calculation details**")
+            st.write(
+                "Risk budget: $" + f"{account:,.2f}" + " × " +
+                f"{risk_pct:.2f}% = $" + f"{risk_budget:,.2f}"
+            )
+            st.write(
+                "Stop price: $" + f"{entry:,.2f}" + " × (1 − " +
+                f"{stop_pct:.2f}%) = $" + f"{stop_price:,.2f}"
+            )
+            st.write(
+                "Risk per share: $" + f"{entry:,.2f}" + " − $" +
+                f"{stop_price:,.2f}" + " = $" + f"{risk_per_share:,.4f}"
+            )
+            st.write(
+                "Risk-based shares: $" + f"{risk_budget:,.2f}" +
+                " ÷ $" + f"{risk_per_share:,.4f}" +
+                " = " + f"{shares_from_risk:,.6f}"
+            )
+            st.write(
+                "Cash-based shares: $" + f"{account:,.2f}" +
+                " ÷ $" + f"{entry:,.2f}" +
+                " = " + f"{shares_from_cash:,.6f}"
+            )
+            st.caption(
+                "Fractional shares are rounded down to six decimal places so the "
+                "planned loss does not exceed the entered risk budget."
+            )
+
+    st.warning(
+        "Educational paper-trading estimate only. A stop order may execute below "
+        "its trigger price; gaps, slippage, fees and taxes can increase losses. "
+        "Enter a current quote yourself—this app does not retrieve live market prices."
+    )
+    st.caption(
+        "This single-position calculator is not yet the full trader-budget workflow "
+        "from the repository skill: it does not import trader/targets.json, apply "
+        "the configured cash buffer or per-stock caps, or write trader/orders.json."
+    )
+
 elif page in SKILLS:
     st.subheader("Trader " + page)
     st.write(SKILLS[page])

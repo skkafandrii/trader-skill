@@ -632,54 +632,127 @@ elif page in SKILLS:
             st.warning("Enter a ticker or a research question.")
 
 elif page == "Portfolio":
-    st.subheader("Portfolio tracker")
-    st.caption("Example entries are not real holdings. Edit them to match your paper portfolio.")
+    st.subheader("Paper portfolio")
+    st.write("Track your paper positions using figures you enter. No broker or live quote feed is connected.")
 
     if "holdings" not in st.session_state:
         st.session_state.holdings = pd.DataFrame(
-            columns=["Ticker", "Shares", "Average cost ($)"]
+            columns=["Ticker", "Shares", "Average cost (USD)", "Manual mark (USD)"]
         )
+    if "paper_cash" not in st.session_state:
+        st.session_state.paper_cash = 100.00
 
-    with st.form("add_holding"):
-        ticker = st.text_input("Ticker").upper()
-        shares = st.number_input("Number of shares", min_value=0.0, step=1.0)
-        cost = st.number_input("Average cost per share ($)", min_value=0.0)
-        submitted = st.form_submit_button("Add holding")
-        if submitted and ticker and shares > 0:
+    st.session_state.paper_cash = st.number_input(
+        "Available paper cash (USD)",
+        min_value=0.0,
+        value=float(st.session_state.paper_cash),
+        step=10.0,
+        key="portfolio_cash_input"
+    )
+
+    with st.form("add_holding_professional_form"):
+        st.markdown("**Add or record a holding**")
+        c1, c2 = st.columns(2)
+        ticker = c1.text_input("Ticker", placeholder="e.g. AAPL").strip().upper()
+        shares = c2.number_input("Shares", min_value=0.000001, value=0.1, step=0.1, format="%.6f")
+        c3, c4 = st.columns(2)
+        cost = c3.number_input("Average cost per share (USD)", min_value=0.0, value=0.0, step=0.01)
+        mark = c4.number_input("Manual mark price (USD)", min_value=0.0, value=0.0, step=0.01)
+        add_holding = st.form_submit_button("Add holding")
+    if add_holding:
+        if not ticker or shares <= 0 or cost <= 0:
+            st.error("Enter a ticker, positive share quantity and positive average cost.")
+        else:
             new_row = pd.DataFrame([{
                 "Ticker": ticker,
                 "Shares": shares,
-                "Average cost ($)": cost
+                "Average cost (USD)": cost,
+                "Manual mark (USD)": mark
             }])
             st.session_state.holdings = pd.concat(
                 [st.session_state.holdings, new_row],
                 ignore_index=True
             )
+            st.success(f"{ticker} added to your paper portfolio.")
 
-    st.dataframe(st.session_state.holdings, use_container_width=True)
+    holdings = st.session_state.holdings.copy()
+    if not holdings.empty:
+        holdings["Cost basis (USD)"] = holdings["Shares"] * holdings["Average cost (USD)"]
+        holdings["Price used (USD)"] = holdings.apply(
+            lambda row: row["Manual mark (USD)"] if row["Manual mark (USD)"] > 0 else row["Average cost (USD)"],
+            axis=1
+        )
+        holdings["Estimated value (USD)"] = holdings["Shares"] * holdings["Price used (USD)"]
+        holdings["Unrealized P/L (USD)"] = holdings["Estimated value (USD)"] - holdings["Cost basis (USD)"]
+        total_basis = float(holdings["Cost basis (USD)"].sum())
+        total_value = float(holdings["Estimated value (USD)"].sum())
+        total_pnl = total_value - total_basis
+    else:
+        total_basis = 0.0
+        total_value = 0.0
+        total_pnl = 0.0
+
+    st.divider()
+    m1, m2 = st.columns(2)
+    m1.metric("Holdings", str(len(holdings)))
+    m2.metric("Available cash", f"{st.session_state.paper_cash:,.2f} USD")
+    m3, m4 = st.columns(2)
+    m3.metric("Total cost basis", f"{total_basis:,.2f} USD")
+    m4.metric("Estimated account value", f"{(total_value + st.session_state.paper_cash):,.2f} USD")
+    st.metric("Unrealized P/L (estimate)", f"{total_pnl:+,.2f} USD")
+
+    if not holdings.empty:
+        st.markdown("**Positions**")
+        st.dataframe(
+            holdings[[
+                "Ticker", "Shares", "Average cost (USD)",
+                "Manual mark (USD)", "Estimated value (USD)", "Unrealized P/L (USD)"
+            ]],
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info("No paper positions recorded yet. Add your first holding above.")
+
+    st.caption(
+        "If a manual mark is left at zero, the display uses average cost as a neutral "
+        "placeholder—not a current market price. Update marks yourself. Values are estimates."
+    )
 
 elif page == "Position Calculator":
     st.subheader("Position size calculator")
-    capital = st.number_input("Account size ($)", min_value=0.0, value=100.0)
-    risk_pct = st.number_input(
-        "Maximum risk per trade (%)",
-        min_value=0.1, max_value=5.0, value=1.0, step=0.1
-    )
-    entry = st.number_input("Entry price ($)", min_value=0.01, value=10.0)
-    stop = st.number_input("Stop-loss price ($)", min_value=0.0, value=9.0)
-
-    risk_amount = capital * risk_pct / 100
-    risk_per_share = abs(entry - stop)
-
-    if st.button("Calculate position"):
-        if entry == stop:
-            st.error("Entry and stop prices must be different.")
+    st.write("Calculate share quantity from a maximum dollar-risk limit and a stop distance.")
+    with st.form("position_calculator_professional_form"):
+        c1, c2 = st.columns(2)
+        capital = c1.number_input("Account size (USD)", min_value=0.01, value=100.0, step=10.0)
+        risk_pct = c2.number_input("Risk per trade (%)", min_value=0.01, max_value=100.0, value=1.0, step=0.1)
+        entry = st.number_input("Entry price (USD)", min_value=0.01, value=100.0, step=0.01)
+        stop = st.number_input("Stop price (USD)", min_value=0.0, value=95.0, step=0.01)
+        fractional = st.checkbox("Allow fractional shares", value=True)
+        calculate_position = st.form_submit_button("Calculate position")
+    if calculate_position:
+        if entry <= stop:
+            st.error("For this long-position calculator, the stop must be below the entry price.")
         else:
-            shares = int(risk_amount / risk_per_share)
-            st.metric("Maximum planned loss", f"${risk_amount:.2f}")
-            st.metric("Position size", f"{shares} shares")
-            st.metric("Approximate position value", f"${shares * entry:.2f}")
-            st.caption("Calculation only. Gaps, slippage and fees can increase losses.")
+            risk_budget = capital * risk_pct / 100.0
+            risk_per_share = entry - stop
+            shares_by_risk = risk_budget / risk_per_share
+            shares_by_cash = capital / entry
+            raw_shares = min(shares_by_risk, shares_by_cash)
+            shares = int(raw_shares * 1_000_000) / 1_000_000 if fractional else int(raw_shares)
+            position_value = shares * entry
+            planned_loss = shares * risk_per_share
+            a, b = st.columns(2)
+            a.metric("Maximum dollar risk", f"{risk_budget:,.2f} USD")
+            b.metric("Position value", f"{position_value:,.2f} USD")
+            c, d = st.columns(2)
+            c.metric("Estimated shares", f"{shares:,.6f}" if fractional else f"{shares:,}")
+            d.metric("Planned loss at stop", f"{planned_loss:,.2f} USD")
+            st.metric("Cash remaining", f"{capital - position_value:,.2f} USD")
+            st.caption(
+                "Calculation only. Gaps, slippage, fees and stop execution differences "
+                "can cause actual losses to exceed the estimate."
+            )
 
 st.divider()
 st.caption(
